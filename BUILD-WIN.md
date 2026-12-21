@@ -1,19 +1,36 @@
 # Windows 构建记录（本分支）
 
-上游：`JamesQiu2005/SpektraLab`，分支 `Windows_Linux`，提交 `aaec952`（2026-11-03）。
-本分支 `win-build` 只是把**已经验证过的构建方式与打包脚本**留在源码树里，渲染与界面逻辑未改。
+当前基线：上游 `JamesQiu2005/SpektraLab` 分支 `Windows_Linux_v2`，提交 `1546f5fb`（2026-12-13）
+= Windows **2.0.0-alpha.3 + alpha4 修复**（alpha.3 发布提交为 `44d05315`，11-23）。
+
+上一版基线（1.3.4，`aaec952`，11-03）保留在标签 `v1.3.4-win64` 上。
 
 ## 本分支相对上游的改动
 
 | 文件 | 改动 |
 |---|---|
-| `engine/setup-codecs.ps1` | libpng-1.6.59 的 SHA-256 换成 GitHub tag 归档的哈希（sourceforge 在本机只返回 HTML 页面）。**此改动已包含在第一个提交里**，未单独拆成补丁提交 |
+| `engine/setup-codecs.ps1` | libpng-1.6.59 的 SHA-256 换成 GitHub tag 归档的哈希（sourceforge 在本机只返回 HTML 页面） |
 | `packaging/` | 免管理员安装/卸载脚本（拷到 `%LOCALAPPDATA%`，建桌面与开始菜单快捷方式） |
 | `docs/` | 使用说明、构建说明、对社区维护版的功能对比分析 |
 | `BUILD-WIN.md` | 本文件 |
 
-未纳入本分支的目录：`modern_UI/`（macOS SwiftUI 界面）、`screenshots/`（宣传图）。
-两者与 Windows 构建无关，上游仓库里完整保留。
+除此之外，渲染、界面与构建逻辑均与上游一致（除下文明确列出的排除目录）。
+
+## 未纳入本分支的目录（有意为之）
+
+为控制仓库体积，以下内容不在 `win-build` 分支上，上游仓库完整保留：
+
+- `modern_UI/`、`screenshots/`、`.github/` —— macOS 界面、宣传图、CI 配置
+- `desktop/design/` —— 设计稿 SVG（约 34 MB）
+- `desktop/assets/icon/` —— 图标设计源 SVG（约 15 MB；运行所需图标在 `desktop/src-tauri/icons`）
+- `engine/resources/DI/*.cube` —— 两张 Cineon DI 色彩表（约 14 MB，仅 DI 视图用）
+
+## 同步方式（2026-12-21）
+
+本次同步时 `github.com` 的 git 传输反复被重置，因此改用 GitHub API 差量同步：
+取上游 `Windows_Linux_v2` 的递归树，按 blob 哈希与本地比较，仅拉取 311 个变化的
+文件（6.2 MB），并删除上游已移除的 121 个文件（Metal 源码、macOS 专用代码等）。
+git 方式可用的环境下直接 `git fetch upstream Windows_Linux_v2` 即可。
 
 ## 构建环境（全部装在用户目录，无需管理员）
 
@@ -21,32 +38,20 @@
 |---|---|---|
 | MinGW-w64 | GCC 16.2.0 | w64devkit 2.11 |
 | CMake / Ninja | 4.4.4 / 1.13.0 | pip |
-| glslangValidator | 16.6.0 | 从源码编译（49 个 Vulkan kernel 需要） |
+| glslangValidator | 16.6.0 | 从源码编译 |
 | Rust | 1.99.1 `x86_64-pc-windows-gnu` | rustup |
 | Node / npm | 24.15 / 11.x | — |
 | Meson | 1.12.1 | pip（GLib 用） |
 
-## 构建步骤
+## 构建状态
 
-```powershell
-# 依赖（LibRaw / 导出编解码 / 输入编解码 / lens）
-python engine/setup-libraw.ps1 -DependencyDirectory <deps>
-python engine/setup-codecs.ps1 -DependencyDirectory <deps>/export-codecs
-python engine/setup-input-codecs.py --sources <s> --build <b> --install <i> --generator "MinGW Makefiles"
-python engine/setup-lens-codecs.py --sources <s> --build <b> --install <i> --generator Ninja
+- 1.3.4（`aaec952`）：已完整构建并验证（CTest 45/45、前端 423 测试、端到端通）。
+- 2.0.0-alpha.3（`1546f5f`）：**源码已同步，尚未在本机重新构建**。
+  上游此版改动了 `engine/setup-libraw.ps1`、`engine/setup-lens-codecs.py`、
+  `engine/setup-codecs.ps1`，并新增 `desktop/crates/spk-library`、`spk-scheduler`，
+  重新构建前需要先按新版脚本刷新依赖。构建与验证结果待补。
 
-# 引擎 + 宿主
-cmake -S . -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release `
-  -DSPEKTRALAB_REQUIRE_VULKAN=ON -DSPEKTRALAB_BUILD_NATIVE_RAW=ON `
-  -DSPEKTRALAB_BUILD_HOST=ON -DSPEKTRALAB_STATIC_RUNTIME=ON ...
-cmake --build build/host -j 8
-ctest --test-dir build/host
-
-# 外壳
-cd desktop; npm install; npm run tauri build -- --no-bundle
-```
-
-## 依赖踩坑（重要）
+## 依赖踩坑（1.3.4 时记录，2.0 需复核）
 
 `setup-lens-codecs.py` 默认从 `wrapdb.mesonbuild.org` 取 zlib / pcre2 的补丁包，
 该域名在某些网络下完全不可达。当时的手工替代方案：
@@ -59,21 +64,9 @@ cd desktop; npm install; npm run tauri build -- --no-bundle
 另外 GitHub 的 git 传输在这台机器上需要 `-c http.sslBackend=openssl`，
 否则报 `schannel: SEC_E_NO_CREDENTIALS`。
 
-## 验证结果
-
-| 项 | 结果 |
-|---|---|
-| CTest（引擎 + 宿主） | 45 / 45 |
-| 前端 typecheck / lint | 0 错 |
-| 前端 vitest | 423 通过（1 skipped） |
-| 运行 | Intel Arc，Vulkan 初始化 101 ms |
-| 端到端 | 单实例转发打开 PNG；外部 CLI 改参后窗口同秒刷新 |
-
-未验证：真实 RAW 全链路出图（片边 + 日期背印 + 导出）、NVIDIA/AMD 显卡、广色域多屏。
-
 ## 已知限制
 
-- `contrast_mask` 被引擎拒绝（macOS 版同样隐藏）
-- Nikon HE / HE* 不支持
+- `contrast_mask` 在 1.3.4 被引擎拒绝（v2 中相关 Metal/host 代码已移除，需复核现状）
+- Nikon HE / HE* 支持取决于上游版本
 - 未签名 exe，首次运行需过 SmartScreen
 - 不要放在带 `Everyone:(DENY)(DC)` ACL 的目录下，WebView2 会建不了环境
